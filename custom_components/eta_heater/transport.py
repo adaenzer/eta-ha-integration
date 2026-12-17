@@ -14,6 +14,7 @@ from .protocol import FRAME_END
 _LOGGER = logging.getLogger(__name__)
 
 Receiver = Callable[[bytes], None]
+AvailabilityListener = Callable[[], None]
 
 DEFAULT_BAUDRATE = 19200
 # The PTVO firmware ends a UART packet at '}' and strips it before reporting
@@ -35,6 +36,20 @@ class Transport(ABC):
     def __init__(self) -> None:
         """Initialize the transport."""
         self._receiver: Receiver | None = None
+        self._availability_listener: AvailabilityListener | None = None
+        # None while unknown, e.g. on a serial connection
+        self.available: bool | None = None
+
+    def set_availability_listener(self, listener: AvailabilityListener) -> None:
+        """Set the callback called when the heater goes online or offline."""
+        self._availability_listener = listener
+
+    def _set_available(self, available: bool | None) -> None:
+        if available == self.available:
+            return
+        self.available = available
+        if self._availability_listener is not None:
+            self._availability_listener()
 
     def set_receiver(self, receiver: Receiver) -> None:
         """Set the callback that gets all received bytes."""
@@ -142,6 +157,24 @@ def decode_ptvo_action(action: Any) -> bytes | None:
     return bytes(v for v in values if isinstance(v, int) and 0 <= v <= 255)
 
 
+def decode_availability(payload: bytes) -> bool | None:
+    """Turn a zigbee2mqtt availability message into online (True) or offline.
+
+    zigbee2mqtt sends {"state": "online"}; older versions sent plain text.
+    """
+    try:
+        message = json.loads(payload)
+    except ValueError:
+        message = payload.decode(errors="replace").strip()
+    if isinstance(message, dict):
+        message = message.get("state")
+    if message == "online":
+        return True
+    if message == "offline":
+        return False
+    return None
+
+
 class PtvoMqttTransport(Transport):
     """Connection through a PTVO Zigbee UART firmware and zigbee2mqtt."""
 
@@ -152,21 +185,61 @@ class PtvoMqttTransport(Transport):
         super().__init__()
         self.backend = backend
         self.topic = topic
-        self._unsubscribe: Callable[[], None] | None = None
+        self._unsubscribe: list[Callable[[], None]] = []
+        self._device_online: bool | None = None
+        self._bridge_online: bool | None = None
+
+    @property
+    def availability_topic(self) -> str:
+        """Return where zigbee2mqtt reports if the PTVO device is reachable.
+
+        zigbee2mqtt only sends this when availability is enabled there.
+        """
+        return f"{self.topic}/availability"
+
+    @property
+    def bridge_state_topic(self) -> str | None:
+        """Return where zigbee2mqtt reports if it is running."""
+        base, _, device = self.topic.partition("/")
+        return f"{base}/bridge/state" if device else None
 
     async def async_connect(self) -> None:
-        """Connect and listen to the device topic."""
+        """Connect and listen to the device topic and its availability."""
         await self.backend.async_start()
-        self._unsubscribe = await self.backend.async_subscribe(
-            self.topic, self._handle_message
-        )
+        self._unsubscribe = [
+            await self.backend.async_subscribe(self.topic, self._handle_message),
+            await self.backend.async_subscribe(
+                self.availability_topic, self._handle_device_availability
+            ),
+        ]
+        if self.bridge_state_topic is not None:
+            self._unsubscribe.append(
+                await self.backend.async_subscribe(
+                    self.bridge_state_topic, self._handle_bridge_state
+                )
+            )
 
     async def async_disconnect(self) -> None:
         """Stop listening and disconnect."""
-        if self._unsubscribe is not None:
-            self._unsubscribe()
-            self._unsubscribe = None
+        for unsubscribe in self._unsubscribe:
+            unsubscribe()
+        self._unsubscribe = []
         await self.backend.async_stop()
+
+    def _handle_device_availability(self, payload: bytes) -> None:
+        self._device_online = decode_availability(payload)
+        self._update_available()
+
+    def _handle_bridge_state(self, payload: bytes) -> None:
+        self._bridge_online = decode_availability(payload)
+        self._update_available()
+
+    def _update_available(self) -> None:
+        # The device's last state stays retained while zigbee2mqtt is stopped
+        if self._bridge_online is False or self._device_online is False:
+            self._set_available(False)
+        else:
+            self._set_available(self._device_online)
 
     async def async_send(self, frame: bytes) -> None:
         """Send a frame; PTVO expects the length as first byte."""

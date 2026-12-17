@@ -55,6 +55,10 @@ class EtaMonitorListButton(ButtonEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="reread_in_progress"
             )
+        if not coordinator.heater_online:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="heater_offline"
+            )
         coordinator.rereading = True
         self._entry.async_create_background_task(
             self.hass,

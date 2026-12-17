@@ -8,7 +8,7 @@ from time import monotonic
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .client import EtaClient, EtaError
 from .const import (
     CONF_LEVELS,
+    CONF_READ_VALUES,
     DEFAULT_LEVELS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
@@ -98,11 +99,49 @@ class EtaCoordinator(DataUpdateCoordinator[EtaData]):
         self._received_at: dict[tuple[int, int], float] = {}
         self._foreign_value_frames = 0
         self._store = monitor_list_store(hass, entry.entry_id)
+        client.transport.set_availability_listener(self._async_availability_changed)
 
     @property
     def levels(self) -> list[int]:
         """Return the configured monitor list levels."""
         return sorted(self.config_entry.options.get(CONF_LEVELS, DEFAULT_LEVELS))
+
+    @property
+    def read_values(self) -> bool:
+        """Return False while the user paused reading values."""
+        return self.config_entry.options.get(CONF_READ_VALUES, True)
+
+    @property
+    def heater_online(self) -> bool:
+        """Return False while zigbee2mqtt reports the heater as offline.
+
+        Unknown counts as online, e.g. when availability is not enabled in
+        zigbee2mqtt or the heater is connected by serial.
+        """
+        return self.client.transport.available is not False
+
+    async def async_set_read_values(self, read_values: bool) -> None:
+        """Pause or resume reading values; kept across restarts."""
+        self.hass.config_entries.async_update_entry(
+            self.config_entry,
+            options={**self.config_entry.options, CONF_READ_VALUES: read_values},
+        )
+        if read_values:
+            await self.async_request_refresh()
+        else:
+            self.async_update_listeners()
+
+    @callback
+    def _async_availability_changed(self) -> None:
+        """Read right away when the heater comes back online."""
+        _LOGGER.info(
+            "Heater is %s", "online" if self.heater_online else "offline, not reading"
+        )
+        self.async_update_listeners()
+        if self.heater_online and self.read_values:
+            self.config_entry.async_create_background_task(
+                self.hass, self.async_request_refresh(), "eta_heater_online_refresh"
+            )
 
     async def _async_setup(self) -> None:
         """Load the monitor list from storage, or start reading it.
@@ -268,6 +307,11 @@ class EtaCoordinator(DataUpdateCoordinator[EtaData]):
         selected = self.selected_entries()
         if not selected:
             return {}
+        keys = {e.key for e in selected}
+        if not self.read_values or not self.heater_online:
+            # No requests that would only run into timeouts; the last values
+            # are shown until they are too old
+            return self._recent_values(keys, monotonic())
         start = monotonic()
         try:
             raw = await self.client.async_read_values([e.key for e in selected])
@@ -287,16 +331,19 @@ class EtaCoordinator(DataUpdateCoordinator[EtaData]):
             self.last_read_duration = now - start
         # Over a flaky connection a read can miss some values; they are shown
         # with their last value until they are older than value_max_age
-        keys = {e.key for e in selected}
-        data = {
-            key: value
-            for key, value in (self.data or {}).items()
-            if key in keys and now - self._received_at.get(key, 0) <= self.value_max_age
-        }
+        data = self._recent_values(keys, now)
         data.update(received)
         if not data:
             raise UpdateFailed(translation_domain=DOMAIN, translation_key="no_values")
         return data
+
+    def _recent_values(self, keys: set[tuple[int, int]], now: float) -> EtaData:
+        """Return the last values of keys that are not older than value_max_age."""
+        return {
+            key: value
+            for key, value in (self.data or {}).items()
+            if key in keys and now - self._received_at.get(key, 0) <= self.value_max_age
+        }
 
     @property
     def value_max_age(self) -> float:

@@ -8,8 +8,19 @@ from time import monotonic
 from unittest.mock import patch
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.switch import (
+    DOMAIN as SWITCH_DOMAIN,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+)
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -18,7 +29,11 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.eta_heater.const import CONF_LEVELS, CONF_PUBLISH_ERRORS, DOMAIN
 from custom_components.eta_heater.diagnostics import async_get_config_entry_diagnostics
-from custom_components.eta_heater.transport import Transport, TransportError
+from custom_components.eta_heater.transport import (
+    PtvoMqttTransport,
+    Transport,
+    TransportError,
+)
 
 from .fake_heater import TOPIC, FakeHeater, entry as fake_entry
 
@@ -512,3 +527,90 @@ async def test_status_values(
     await hass.async_block_till_done()
     assert hass.states.get(boiler).state == "42"
     assert hass.states.get(buffer).state == "-1"
+
+
+async def _switch_read_values(
+    hass: HomeAssistant, entry: MockConfigEntry, service: str
+) -> None:
+    switch = er.async_get(hass).async_get_entity_id(
+        "switch", DOMAIN, f"{entry.entry_id}_read_values"
+    )
+    await hass.services.async_call(
+        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: switch}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+
+async def test_pause_reading(
+    hass: HomeAssistant, heater: FakeHeater, serial_entry: MockConfigEntry
+) -> None:
+    """The switch stops all value requests; the setting survives a reload."""
+    await _setup(hass, serial_entry)
+    coordinator = serial_entry.runtime_data
+    temp = _entity_id(hass, serial_entry, 8, 1)
+
+    await _switch_read_values(hass, serial_entry, SERVICE_TURN_OFF)
+    assert serial_entry.runtime_data is coordinator  # not reloaded
+    assert serial_entry.options["read_values"] is False
+    heater.requests.clear()
+    await coordinator.async_refresh()
+    assert not heater.requests
+    assert hass.states.get(temp).state == "65.2"  # last value, for a while
+
+    # values too old are no longer shown
+    coordinator._received_at.clear()
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(temp).state == STATE_UNAVAILABLE
+
+    await hass.config_entries.async_reload(serial_entry.entry_id)
+    await hass.async_block_till_done()
+    assert not heater.requests_of("MC")
+
+    heater.values[(8, 1)] = 700
+    await _switch_read_values(hass, serial_entry, SERVICE_TURN_ON)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert heater.requests_of("MC")
+    assert hass.states.get(temp).state == "70.0"
+
+
+async def test_heater_offline(
+    hass: HomeAssistant,
+    heater: FakeHeater,
+    ptvo_entry: MockConfigEntry,
+    transports: list[Transport],
+) -> None:
+    """Nothing is sent while zigbee2mqtt reports the heater offline."""
+    await _setup(hass, ptvo_entry)
+    coordinator = ptvo_entry.runtime_data
+    transport = transports[-1]
+    assert isinstance(transport, PtvoMqttTransport)
+    backend = transport.backend
+    connection = er.async_get(hass).async_get_entity_id(
+        "binary_sensor", DOMAIN, f"{ptvo_entry.entry_id}_connection"
+    )
+    # zigbee2mqtt without availability: unknown, values are read
+    assert hass.states.get(connection).state == STATE_UNKNOWN
+
+    backend.send(f"{TOPIC}/availability", '{"state":"offline"}')
+    await hass.async_block_till_done()
+    assert hass.states.get(connection).state == STATE_OFF
+    heater.requests.clear()
+    await coordinator.async_refresh()
+    assert not heater.requests
+    with pytest.raises(HomeAssistantError):
+        await _press_reread(hass, ptvo_entry)
+
+    # back online: read right away
+    backend.send(f"{TOPIC}/availability", '{"state":"online"}')
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(connection).state == STATE_ON
+    assert heater.requests_of("MC")
+
+    # a stopped zigbee2mqtt leaves the device's last state retained
+    backend.send("zigbee2mqtt/bridge/state", "offline")
+    await hass.async_block_till_done()
+    assert hass.states.get(connection).state == STATE_OFF
+    backend.send("zigbee2mqtt/bridge/state", '{"state":"online"}')
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(connection).state == STATE_ON

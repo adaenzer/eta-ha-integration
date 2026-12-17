@@ -193,6 +193,14 @@
       },
       "motor": {
         "name": "{name} (motor)"
+      },
+      "heater_connection": {
+        "name": "Connection"
+      }
+    },
+    "switch": {
+      "read_values": {
+        "name": "Read values"
       }
     }
   },
@@ -211,6 +219,9 @@
     },
     "reread_in_progress": {
       "message": "The monitor list is already being read"
+    },
+    "heater_offline": {
+      "message": "The heater is offline"
     }
   },
   "issues": {

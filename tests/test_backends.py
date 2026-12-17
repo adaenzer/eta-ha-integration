@@ -20,6 +20,7 @@ from custom_components.eta_heater.transport import (
     PtvoMqttTransport,
     SerialTransport,
     TransportError,
+    decode_availability,
 )
 
 from .conftest import PTVO_DATA, SERIAL_DATA
@@ -163,3 +164,19 @@ async def test_serial_transport() -> None:
         pytest.raises(TransportError, match="no such device"),
     ):
         await transport.async_connect()
+
+
+@pytest.mark.parametrize(
+    ("payload", "online"),
+    [
+        (b'{"state":"online"}', True),
+        (b'{"state":"offline"}', False),
+        (b"online", True),
+        (b"offline", False),
+        (b"", None),
+        (b'{"action":{}}', None),
+    ],
+)
+def test_decode_availability(payload: bytes, online: bool | None) -> None:
+    """Both zigbee2mqtt availability formats are understood."""
+    assert decode_availability(payload) is online

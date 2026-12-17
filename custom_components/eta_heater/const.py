@@ -36,6 +36,8 @@ CONF_BAUDRATE: Final = "baudrate"
 
 CONF_LEVELS: Final = "levels"
 CONF_PUBLISH_ERRORS: Final = "publish_errors"
+# Set by the switch entity, not in the options form
+CONF_READ_VALUES: Final = "read_values"
 
 DEFAULT_TOPIC: Final = "zigbee2mqtt/heater"
 DEFAULT_MQTT_PORT: Final = 1883

@@ -193,6 +193,14 @@
       },
       "motor": {
         "name": "{name} (Motor)"
+      },
+      "heater_connection": {
+        "name": "Verbindung"
+      }
+    },
+    "switch": {
+      "read_values": {
+        "name": "Werte auslesen"
       }
     }
   },
@@ -211,6 +219,9 @@
     },
     "reread_in_progress": {
       "message": "Die Monitorliste wird bereits eingelesen"
+    },
+    "heater_offline": {
+      "message": "Der Kessel ist offline"
     }
   },
   "issues": {
