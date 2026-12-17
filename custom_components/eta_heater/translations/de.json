@@ -254,6 +254,14 @@
       },
       "motor": {
         "name": "{name} (Motor)"
+      },
+      "heater_connection": {
+        "name": "Verbindung"
+      }
+    },
+    "switch": {
+      "read_values": {
+        "name": "Werte auslesen"
       }
     }
   },
@@ -284,6 +292,9 @@
     },
     "nothing_to_acknowledge": {
       "message": "Nichts zu quittieren, die Anzeige zeigt: {display}"
+    },
+    "heater_offline": {
+      "message": "Der Kessel ist offline"
     }
   },
   "issues": {

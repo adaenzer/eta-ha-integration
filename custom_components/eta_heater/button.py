@@ -67,6 +67,10 @@ class EtaMonitorListButton(ButtonEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="reread_in_progress"
             )
+        if not coordinator.heater_online:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="heater_offline"
+            )
         coordinator.rereading = True
         self._entry.async_create_background_task(
             self.hass,
@@ -98,6 +102,10 @@ class EtaCommandButton(ButtonEntity):
             # sending the command at some unknown later time
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="busy_reading_list"
+            )
+        if not coordinator.heater_online:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="heater_offline"
             )
         try:
             await coordinator.client.async_send_command(self._command.code)
@@ -136,6 +144,10 @@ class EtaAcknowledgeButton(ButtonEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="busy_reading_list"
             )
+        if not coordinator.heater_online:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="heater_offline"
+            )
         try:
             await coordinator.async_acknowledge()
         except NothingToAcknowledgeError as err:
@@ -172,6 +184,10 @@ class EtaReadDisplayButton(ButtonEntity):
         if coordinator.rereading:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="busy_reading_list"
+            )
+        if not coordinator.heater_online:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="heater_offline"
             )
         try:
             await coordinator.async_read_display()

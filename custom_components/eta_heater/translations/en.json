@@ -254,6 +254,14 @@
       },
       "motor": {
         "name": "{name} (motor)"
+      },
+      "heater_connection": {
+        "name": "Connection"
+      }
+    },
+    "switch": {
+      "read_values": {
+        "name": "Read values"
       }
     }
   },
@@ -284,6 +292,9 @@
     },
     "nothing_to_acknowledge": {
       "message": "Nothing to acknowledge, the display shows: {display}"
+    },
+    "heater_offline": {
+      "message": "The heater is offline"
     }
   },
   "issues": {

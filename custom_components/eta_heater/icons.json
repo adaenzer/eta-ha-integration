@@ -64,6 +64,14 @@
           "on": "mdi:cog"
         }
       }
+    },
+    "switch": {
+      "read_values": {
+        "default": "mdi:download-network",
+        "state": {
+          "off": "mdi:download-off"
+        }
+      }
     }
   }
 }

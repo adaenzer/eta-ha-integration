@@ -46,6 +46,14 @@ All entities belong to one device per heater:
   changed.
 - **Read duration** diagnostic sensor: how long reading all enabled values
   took, to help choose the update interval.
+- **Read values** switch: turn it off to stop all value requests, e.g. while
+  the heater is switched off or worked on. The setting is kept across
+  restarts. The last values are shown until they are too old.
+- **Connection** diagnostic sensor (PTVO/MQTT only): whether zigbee2mqtt
+  reaches the PTVO device. While it reports the device or zigbee2mqtt itself
+  as offline, no requests are sent, and values are read right away when it
+  is back. This needs *availability* to be enabled in zigbee2mqtt; without it
+  the sensor stays unknown and values are read as usual.
 
 With the PTVO/MQTT connection, error messages are also published as JSON to
 `<topic>/error`, exactly like the AppDaemon app did, so existing automations

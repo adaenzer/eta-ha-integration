@@ -312,8 +312,14 @@ class FakeMqttBackend:
         message = json.dumps(
             {"action": {str(i): b for i, b in enumerate(data)}, "linkquality": 120}
         )
-        for callback in list(self.subscriptions.values()):
-            callback(message.encode())
+        for topic, callback in list(self.subscriptions.items()):
+            if not topic.endswith(("/availability", "/bridge/state")):
+                callback(message.encode())
+
+    def send(self, topic: str, payload: str) -> None:
+        """Deliver a message zigbee2mqtt publishes, e.g. availability."""
+        if callback := self.subscriptions.get(topic):
+            callback(payload.encode())
 
     def _from_heater(self, frame: bytes) -> None:
         assert frame.endswith(b"}")

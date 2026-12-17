@@ -226,6 +226,8 @@ async def test_reconfigure_serial(
 async def test_options(hass: HomeAssistant, ptvo_entry: MockConfigEntry) -> None:
     """Levels must be numbers; PTVO entries can publish errors."""
     ptvo_entry.add_to_hass(hass)
+    # set by the switch; the form keeps it
+    hass.config_entries.async_update_entry(ptvo_entry, options={"read_values": False})
     result = await hass.config_entries.options.async_init(ptvo_entry.entry_id)
     assert CONF_PUBLISH_ERRORS in result["data_schema"].schema
     result = await hass.config_entries.options.async_configure(
@@ -247,6 +249,7 @@ async def test_options(hass: HomeAssistant, ptvo_entry: MockConfigEntry) -> None
         CONF_SCAN_INTERVAL: 60,
         CONF_PUBLISH_ERRORS: False,
         "allow_commands": False,
+        "read_values": False,
     }
 
 

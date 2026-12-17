@@ -351,7 +351,14 @@ class EtaOptionsFlow(OptionsFlowWithReload):
         errors: dict[str, str] = {}
         if user_input is not None:
             if levels := _parse_levels(user_input):
-                return self.async_create_entry(data={**user_input, CONF_LEVELS: levels})
+                # Keep options set elsewhere, e.g. the read values switch
+                return self.async_create_entry(
+                    data={
+                        **self.config_entry.options,
+                        **user_input,
+                        CONF_LEVELS: levels,
+                    }
+                )
             errors[CONF_LEVELS] = "invalid_levels"
 
         options = self.config_entry.options
