@@ -107,6 +107,20 @@ class Frame:
         return clean_display_text(self.text)
 
 
+def readable(data: bytes) -> str:
+    r"""Return bytes as text for logs, other bytes (and "\") as \xNN.
+
+    Service letters, names and display texts stay readable, e.g.
+    {MD\x14S\x18\x00p\x02\x86 or {MbH\x18\x00\x14...Kessel.
+    """
+    return "".join(
+        chr(byte)
+        if (0x20 <= byte < 0x7F or byte > 0xA0) and byte != 0x5C
+        else f"\\x{byte:02x}"
+        for byte in data
+    )
+
+
 class FrameParser:
     """Reassemble frames from a byte stream that may arrive in chunks."""
 
@@ -128,7 +142,7 @@ class FrameParser:
             and now - self._last_data > STALE_FRAME_TIME
             and data.startswith(FRAME_STARTS)
         ):
-            _LOGGER.debug("Dropping incomplete frame %s", bytes(self._buffer).hex(" "))
+            _LOGGER.debug("Dropping incomplete frame %s", readable(self._buffer))
             self._buffer.clear()
         self._last_data = now
         self._buffer += data
@@ -153,14 +167,20 @@ class FrameParser:
         ]
         if positions:
             first = min(positions)
-            _LOGGER.debug("Discarding %d bytes of unframed data", first)
+            _LOGGER.debug(
+                "Discarding %d bytes of unframed data: %s",
+                first,
+                readable(self._buffer[:first]),
+            )
             del self._buffer[:first]
             return True
         # Keep a trailing '{', it may be the start of the next frame
         keep = 1 if self._buffer[-1] == FRAME_START else 0
         if len(self._buffer) > keep:
             _LOGGER.debug(
-                "Discarding %d bytes without frame start", len(self._buffer) - keep
+                "Discarding %d bytes without frame start: %s",
+                len(self._buffer) - keep,
+                readable(self._buffer[: len(self._buffer) - keep]),
             )
             del self._buffer[: len(self._buffer) - keep]
         return False
@@ -172,7 +192,7 @@ class FrameParser:
         # Error frames are passed on even with a bad checksum so that an error
         # is never lost; everything else must be valid.
         if not frame.checksum_ok and not frame.is_error:
-            _LOGGER.debug("Checksum mismatch, dropping frame %s", raw.hex(" "))
+            _LOGGER.debug("Checksum mismatch, dropping frame %s", readable(raw))
             return
         self._on_frame(frame)
 

@@ -16,6 +16,7 @@ from custom_components.eta_heater.protocol import (
     clean_display_text,
     parse_monitor_entry,
     parse_values,
+    readable,
     subscribe_request,
     to_signed,
 )
@@ -195,3 +196,11 @@ def test_clean_display_text() -> None:
     # a hyphen before an upper case word is kept, e.g. "Pellets-" "Austragung"
     assert clean_display_text("Pellets-\nAustragung") == "Pellets- Austragung"
     assert clean_display_text("one line") == "one line"
+
+
+def test_readable() -> None:
+    """Logged bytes keep text readable and escape everything else."""
+    assert readable(b"{MD\x14S\x18\x00p}") == "{MD\\x14S\\x18\\x00p}"
+    assert readable("HACK.KES\xb3Heizt".encode("latin-1")) == "HACK.KES³Heizt"
+    # invisible or ambiguous characters are escaped
+    assert readable(b"a\\b\xa0") == "a\\x5cb\\xa0"

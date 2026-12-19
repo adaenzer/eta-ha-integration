@@ -30,6 +30,7 @@ from .protocol import (
     monitor_list_request,
     parse_monitor_entry,
     parse_values,
+    readable,
     subscribe_request,
 )
 from .transport import Transport
@@ -92,7 +93,11 @@ class EtaClient:
         # them were requested by another program talking to the heater
         self._requested_keys: set[tuple[int, int]] = set()
         self.foreign_value_frames = 0
-        transport.set_receiver(self._parser.feed)
+        transport.set_receiver(self._received)
+
+    def _received(self, data: bytes) -> None:
+        _LOGGER.debug("Received %s", readable(data))
+        self._parser.feed(data)
 
     async def async_connect(self) -> None:
         """Open the transport and stop subscriptions left by anyone else."""
@@ -113,6 +118,7 @@ class EtaClient:
         """Send a frame, keeping the minimum gap to the previous one."""
         if (wait := self._last_send + FRAME_GAP - monotonic()) > 0:
             await asyncio.sleep(wait)
+        _LOGGER.debug("Sending %s", readable(frame))
         try:
             await self.transport.async_send(frame)
         finally:
@@ -146,7 +152,7 @@ class EtaClient:
         if (waiter := self._waiters.pop(frame.service, None)) and not waiter.done():
             waiter.set_result(frame)
             return
-        _LOGGER.debug("Unhandled frame %s: %s", frame.service, frame.payload.hex(" "))
+        _LOGGER.debug("Unhandled frame %s: %s", frame.service, readable(frame.payload))
 
     async def _async_request(
         self, request: bytes, response_service: str, attempts: int = 1

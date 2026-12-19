@@ -252,7 +252,9 @@ something else, the diagnostics download lists every entry with its type.
   both, so reads fail. Stop the other program; in Home Assistant OS, turning
   off *Start on boot* does not stop a running app.
 - **Entities unavailable**: enable debug logging for
-  `custom_components.eta_heater` and check whether `MD` frames arrive.
+  `custom_components.eta_heater` and check whether `MD` frames arrive. The
+  debug log shows every frame sent and every piece of data received as text,
+  with other bytes written as `\xNN`, e.g. `Received {MD\x14S\x18\x00p...`.
 - Download diagnostics from the device page to see the monitor list and the
   last values.
 - To watch the frames exchanged over zigbee2mqtt, run
