@@ -37,6 +37,7 @@ from .protocol import (
     parse_display_tail,
     parse_monitor_entry,
     parse_values,
+    readable,
     sms_command_request,
     subscribe_request,
 )
@@ -135,6 +136,7 @@ class EtaClient:
         transport.set_receiver(self._received)
 
     def _received(self, data: bytes) -> None:
+        _LOGGER.debug("Received %s", readable(data))
         if tail := parse_display_tail(data):
             if self._display_queue is None:
                 self._unrequested_display()
@@ -182,6 +184,7 @@ class EtaClient:
         async with self._send_lock:
             if (wait := self._last_send + FRAME_GAP - monotonic()) > 0:
                 await asyncio.sleep(wait)
+            _LOGGER.debug("Sending %s", readable(frame))
             try:
                 await self.transport.async_send(frame)
             finally:
@@ -224,7 +227,7 @@ class EtaClient:
         if (waiter := self._waiters.pop(frame.service, None)) and not waiter.done():
             waiter.set_result(frame)
             return
-        _LOGGER.debug("Unhandled frame %s: %s", frame.service, frame.payload.hex(" "))
+        _LOGGER.debug("Unhandled frame %s: %s", frame.service, readable(frame.payload))
 
     async def _async_request(
         self, request: bytes, response_service: str, attempts: int = 1

@@ -22,6 +22,7 @@ from custom_components.eta_heater.protocol import (
     parse_display_tail,
     parse_monitor_entry,
     parse_values,
+    readable,
     sms_command_request,
     subscribe_request,
     to_signed,
@@ -263,3 +264,11 @@ def test_key_request_and_messages() -> None:
     assert not DisplayContent(
         ("", "", "", "INFO"), "000000000", complete=False
     ).shows_message
+
+
+def test_readable() -> None:
+    """Logged bytes keep text readable and escape everything else."""
+    assert readable(b"{MD\x14S\x18\x00p}") == "{MD\\x14S\\x18\\x00p}"
+    assert readable("HACK.KES\xb3Heizt".encode("latin-1")) == "HACK.KES³Heizt"
+    # invisible or ambiguous characters are escaped
+    assert readable(b"a\\b\xa0") == "a\\x5cb\\xa0"
