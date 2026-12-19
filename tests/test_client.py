@@ -46,8 +46,8 @@ async def test_read_values_in_groups(heater: FakeHeater) -> None:
     """PTVO only gets six values per subscription."""
     client = EtaClient(PtvoMqttTransport(FakeMqttBackend(heater), TOPIC))
     await client.async_connect()
-    # Connecting stops subscriptions left by anyone else
-    assert [f.service for f in heater.requests] == ["ME"]
+    # Connecting stops subscriptions and mirroring left by anyone else
+    assert [f.service for f in heater.requests] == ["ME", "II"]
     heater.requests.clear()
     heater.request_times.clear()
     keys = [(8, i) for i in range(1, 9)] + [(9, 300), (9, 999)]
@@ -86,8 +86,8 @@ async def test_frame_gap(heater: FakeHeater) -> None:
     """Frames are sent with a minimum gap and never overlap operations."""
     client = EtaClient(PtvoMqttTransport(FakeMqttBackend(heater), TOPIC))
     await client.async_connect()
-    # Connecting stops subscriptions left by anyone else
-    assert [f.service for f in heater.requests] == ["ME"]
+    # Connecting stops subscriptions and mirroring left by anyone else
+    assert [f.service for f in heater.requests] == ["ME", "II"]
     heater.requests.clear()
     heater.request_times.clear()
     with patch.object(client_module, "FRAME_GAP", 0.01):
@@ -108,8 +108,8 @@ async def test_values_stop_without_answer(heater: FakeHeater) -> None:
     heater.answer_values = False
     client = EtaClient(PtvoMqttTransport(FakeMqttBackend(heater), TOPIC))
     await client.async_connect()
-    # Connecting stops subscriptions left by anyone else
-    assert [f.service for f in heater.requests] == ["ME"]
+    # Connecting stops subscriptions and mirroring left by anyone else
+    assert [f.service for f in heater.requests] == ["ME", "II"]
     heater.requests.clear()
     heater.request_times.clear()
     client.transport.max_values_per_request = 3  # type: ignore[misc]
@@ -275,3 +275,37 @@ async def test_nothing_to_acknowledge(heater: FakeHeater) -> None:
     with pytest.raises(NothingToAcknowledgeError):
         await client.async_acknowledge()
     assert heater.keys == []
+
+
+async def test_unrequested_display_switched_off(heater: FakeHeater) -> None:
+    """Mirroring left on is switched off again, not more often than needed."""
+    client = EtaClient(PtvoMqttTransport(FakeMqttBackend(heater), TOPIC))
+    await client.async_connect()
+    heater.requests.clear()
+    # connecting just switched mirroring off; pretend that was long ago
+    client._last_mirror_off -= client_module.MIRROR_OFF_INTERVAL
+    heater.mirroring = True
+    # the end of a display frame, as it arrives over Zigbee
+    tail = heater.display.encode("latin-1")[-28:]
+    for _ in range(3):
+        heater.output(tail + b"}")
+    await asyncio.sleep(client_module.FRAME_GAP * 2)
+    assert [f.payload for f in heater.requests_of("II")] == [b"0"]
+    assert not heater.mirroring
+
+    # still arriving later: switched off again
+    heater.mirroring = True
+    with patch.object(client_module, "MIRROR_OFF_INTERVAL", 0):
+        heater.output(tail + b"}")
+        await asyncio.sleep(client_module.FRAME_GAP * 2)
+    assert [f.payload for f in heater.requests_of("II")] == [b"0", b"0"]
+    assert not heater.mirroring
+
+
+async def test_requested_display_not_switched_off(heater: FakeHeater) -> None:
+    """During a display read, display frames are wanted."""
+    client = EtaClient(PtvoMqttTransport(FakeMqttBackend(heater), TOPIC))
+    await client.async_connect()
+    heater.requests.clear()
+    await client.async_read_display()
+    assert [f.payload for f in heater.requests_of("II")] == [b"1", b"0"]

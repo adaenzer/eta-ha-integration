@@ -40,7 +40,7 @@ from .protocol import (
     sms_command_request,
     subscribe_request,
 )
-from .transport import Transport
+from .transport import Transport, TransportError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,6 +71,11 @@ DISCONNECT_TIMEOUT = 30.0
 # for a complete display frame
 DISPLAY_ATTEMPTS = 4
 DISPLAY_ATTEMPT_TIMEOUT = 4.0
+# Display frames arriving while no display read runs mean mirroring was left
+# on, e.g. because the "off" frame got lost. The controller then sends its
+# display every second, which crowds out the values; mirroring is switched
+# off again, at most this often.
+MIRROR_OFF_INTERVAL = 10.0
 MAX_POSITION = 255  # the list position is a single byte
 # Refresh interval requested from the heater while reading values: how soon
 # the values are sent again when the first answer got lost
@@ -104,7 +109,12 @@ class EtaClient:
         self.transport = transport
         self._parser = FrameParser(self._handle_frame)
         self._lock = asyncio.Lock()
+        # Frames without an answer (mirroring off) are sent without the lock;
+        # this keeps the gap between all frames
+        self._send_lock = asyncio.Lock()
         self._last_send = 0.0
+        self._last_mirror_off = 0.0
+        self._mirror_off_task: asyncio.Task[None] | None = None
         self._waiters: dict[str, asyncio.Future[Frame]] = {}
         self._value_queue: asyncio.Queue[dict[tuple[int, int], int]] | None = None
         self._list_queue: asyncio.Queue[Frame] | None = None
@@ -118,15 +128,37 @@ class EtaClient:
         transport.set_receiver(self._received)
 
     def _received(self, data: bytes) -> None:
-        if self._display_queue is not None and (tail := parse_display_tail(data)):
-            self._display_tail = tail
+        if tail := parse_display_tail(data):
+            if self._display_queue is None:
+                self._unrequested_display()
+            else:
+                self._display_tail = tail
         self._parser.feed(data)
+
+    def _unrequested_display(self) -> None:
+        """Switch mirroring off when the display arrives without a request."""
+        if monotonic() - self._last_mirror_off < MIRROR_OFF_INTERVAL:
+            return
+        self._last_mirror_off = monotonic()
+        _LOGGER.info("Heater sends its display without a request, switching it off")
+        self._mirror_off_task = asyncio.get_running_loop().create_task(
+            self._async_mirror_off()
+        )
+
+    async def _async_mirror_off(self) -> None:
+        self._last_mirror_off = monotonic()
+        try:
+            await self._async_send(display_mirror_request(False))
+        except TransportError as err:
+            _LOGGER.debug("Could not switch display mirroring off: %s", err)
 
     async def async_connect(self) -> None:
         """Open the transport and stop subscriptions left by anyone else."""
         await self.transport.async_connect()
         async with self._lock:
             await self._async_send(build_frame(SERVICE_UNSUBSCRIBE))
+            # Mirroring left on, e.g. by a display read whose "off" got lost
+            await self._async_mirror_off()
 
     async def async_disconnect(self) -> None:
         """Stop any running subscription and close the transport."""
@@ -139,12 +171,13 @@ class EtaClient:
 
     async def _async_send(self, frame: bytes) -> None:
         """Send a frame, keeping the minimum gap to the previous one."""
-        if (wait := self._last_send + FRAME_GAP - monotonic()) > 0:
-            await asyncio.sleep(wait)
-        try:
-            await self.transport.async_send(frame)
-        finally:
-            self._last_send = monotonic()
+        async with self._send_lock:
+            if (wait := self._last_send + FRAME_GAP - monotonic()) > 0:
+                await asyncio.sleep(wait)
+            try:
+                await self.transport.async_send(frame)
+            finally:
+                self._last_send = monotonic()
 
     def add_error_listener(self, listener: ErrorListener) -> Callable[[], None]:
         """Register a callback for error frames; returns a remove function."""
@@ -169,9 +202,10 @@ class EtaClient:
                 self._value_queue.put_nowait(values)
             return
         if frame.service == SERVICE_DISPLAY:
-            if (
-                self._display_queue is not None
-                and frame.checksum_ok
+            if self._display_queue is None:
+                self._unrequested_display()
+            elif (
+                frame.checksum_ok
                 and (content := parse_display(frame.payload)) is not None
             ):
                 self._display_queue.put_nowait(content)
@@ -230,7 +264,7 @@ class EtaClient:
                 return await self._async_mirror()
             finally:
                 self._display_queue = None
-                await self._async_send(display_mirror_request(False))
+                await self._async_mirror_off()
 
     async def async_acknowledge(self) -> tuple[DisplayContent, DisplayContent]:
         """Press "Ja" if the display shows a message to acknowledge.
@@ -251,7 +285,7 @@ class EtaClient:
                 return before, await self._async_display_change(before)
             finally:
                 self._display_queue = None
-                await self._async_send(display_mirror_request(False))
+                await self._async_mirror_off()
 
     async def _async_mirror(self) -> DisplayContent:
         """Get the display while holding the lock, with mirroring on.

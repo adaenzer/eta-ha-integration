@@ -583,6 +583,7 @@ async def test_read_display(
     button = registry.async_get_entity_id(
         "button", DOMAIN, f"{serial_entry.entry_id}_read_display"
     )
+    heater.requests.clear()
     await hass.services.async_call(
         BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: button}, blocking=True
     )
