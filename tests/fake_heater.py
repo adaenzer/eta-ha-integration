@@ -129,6 +129,10 @@ class FakeHeater:
         self.mirroring = False
         # Display frames of which only the end arrives
         self.display_lost = 0
+        # Send the complete frame this long after its end (None: never)
+        self.display_complete_after: float | None = None
+        # Mirroring requests that get no answer at all
+        self.display_silent = 0
         # 4 lines of 20 characters and 9 flags, as the controller sends them
         self.display = MAIN_DISPLAY
         self.keys: list[int] = []
@@ -183,10 +187,19 @@ class FakeHeater:
             self.mirroring = frame.payload == b"1"
             if not self.mirroring:
                 return
+            if self.display_silent:
+                self.display_silent -= 1
+                return
             if self.display_lost:
                 # Over Zigbee only the end of the frame arrives
                 self.display_lost -= 1
                 self._send(self.display.encode("latin-1")[-28:])
+                if self.display_complete_after is not None:
+                    asyncio.get_running_loop().call_later(
+                        self.display_complete_after,
+                        self.output,
+                        build_frame("IE", self.display.encode("latin-1")),
+                    )
                 return
             self._send(build_frame("IE", self.display.encode("latin-1")))
             return

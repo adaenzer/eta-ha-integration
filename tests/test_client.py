@@ -222,14 +222,15 @@ async def test_too_many_lost_answers(heater: FakeHeater) -> None:
         await client.async_read_monitor_list([0])
 
 
-async def test_display_asked_again_until_complete(heater: FakeHeater) -> None:
-    """Mirroring is requested again when only the end of a frame arrived."""
-    heater.display_lost = 2
+async def test_display_complete_after_its_end(heater: FakeHeater) -> None:
+    """After the end of a frame, a complete frame is awaited a little longer."""
+    heater.display_lost = 1
+    heater.display_complete_after = client_module.DISPLAY_TAIL_WAIT / 2
     client = EtaClient(FakeSerialTransport(heater))
     display = await client.async_read_display()
     assert display.complete
     assert display.lines[2] == "HACK.KES Bereit"
-    assert [f.payload for f in heater.requests_of("II")] == [b"1", b"1", b"1", b"0"]
+    assert [f.payload for f in heater.requests_of("II")] == [b"1", b"0"]
 
 
 async def test_display_tail_as_fallback(heater: FakeHeater) -> None:
@@ -241,11 +242,23 @@ async def test_display_tail_as_fallback(heater: FakeHeater) -> None:
     assert display.flags == "000001000"
     assert display.boiler_key_light
     assert display.text == "… UFFER Geladen"  # the beginning got lost
-    assert heater.requests_of("II")[-1].payload == b"0"
+    # a frame end is an answer: mirroring is not requested again
+    assert [f.payload for f in heater.requests_of("II")] == [b"1", b"0"]
 
+
+async def test_display_asked_again_without_answer(heater: FakeHeater) -> None:
+    """Mirroring is requested again only when nothing at all arrived."""
+    heater.display_silent = 1
+    client = EtaClient(FakeSerialTransport(heater))
+    display = await client.async_read_display()
+    assert display.complete
+    assert [f.payload for f in heater.requests_of("II")] == [b"1", b"1", b"0"]
+
+    heater.requests.clear()
     heater.respond = False
     with pytest.raises(EtaTimeoutError):
         await client.async_read_display()
+    assert [f.payload for f in heater.requests_of("II")] == [b"1", b"1", b"0"]
 
 
 @pytest.mark.parametrize("display", [INFO_DISPLAY, ERROR_DISPLAY])

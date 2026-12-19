@@ -68,9 +68,15 @@ MAX_UNANSWERED_GROUPS = 2
 MORE_VALUES_TIME = 1.0
 DISCONNECT_TIMEOUT = 30.0
 # Mirroring requests per display read, and how long to wait after each one
-# for a complete display frame
-DISPLAY_ATTEMPTS = 4
-DISPLAY_ATTEMPT_TIMEOUT = 4.0
+# for the display. Over Zigbee the answer can take several seconds, and each
+# extra request is another write zigbee2mqtt may retry after "mirroring off",
+# so it is only asked again when nothing at all arrived.
+DISPLAY_ATTEMPTS = 2
+DISPLAY_ATTEMPT_TIMEOUT = 15.0
+# Once the end of a display frame arrived, wait this long for a complete one
+DISPLAY_TAIL_WAIT = 3.0
+# How long to wait for the display to change after a key press
+DISPLAY_CHANGE_TIMEOUT = 4.0
 # Display frames arriving while no display read runs mean mirroring was left
 # on, e.g. because the "off" frame got lost. The controller then sends its
 # display every second, which crowds out the values; mirroring is switched
@@ -120,6 +126,7 @@ class EtaClient:
         self._list_queue: asyncio.Queue[Frame] | None = None
         self._display_queue: asyncio.Queue[DisplayContent] | None = None
         self._display_tail: DisplayContent | None = None
+        self._display_tail_arrived = asyncio.Event()
         self._error_listeners: list[ErrorListener] = []
         # Values this client ever subscribed to; value frames with none of
         # them were requested by another program talking to the heater
@@ -133,6 +140,7 @@ class EtaClient:
                 self._unrequested_display()
             else:
                 self._display_tail = tail
+                self._display_tail_arrived.set()
         self._parser.feed(data)
 
     def _unrequested_display(self) -> None:
@@ -290,36 +298,55 @@ class EtaClient:
     async def _async_mirror(self) -> DisplayContent:
         """Get the display while holding the lock, with mirroring on.
 
-        The controller sends the display right after mirroring is switched
-        on. Over Zigbee a frame sometimes arrives without its beginning, so
-        mirroring on is requested again until a complete frame (valid
-        checksum) arrives. If only frame ends arrived, the last one is
-        returned (complete=False): its flags are reliable, its text is not.
+        The controller sends the display after mirroring is switched on.
+        Over Zigbee usually only the end of the frame arrives; then a
+        complete frame is awaited a little longer, and if none comes the
+        end is returned (complete=False): its flags are reliable, its text
+        is not. Mirroring on is only requested again if nothing arrived.
         """
-        assert self._display_queue is not None
-        self._display_tail = None
+        self._drain_display()
         for _ in range(DISPLAY_ATTEMPTS):
             await self._async_send(display_mirror_request(True))
-            try:
-                async with asyncio.timeout(DISPLAY_ATTEMPT_TIMEOUT):
-                    return await self._display_queue.get()
-            except TimeoutError:
-                _LOGGER.debug("No complete display frame, asking again")
-        if self._display_tail is not None:
-            return self._display_tail
+            if (content := await self._async_wait_display()) is not None:
+                return content
+            _LOGGER.debug("No display content, asking again")
         raise EtaTimeoutError("No display content from heater")
+
+    async def _async_wait_display(self) -> DisplayContent | None:
+        """Wait for a complete display frame, or settle for the end of one."""
+        assert self._display_queue is not None
+        complete = asyncio.ensure_future(self._display_queue.get())
+        tail = asyncio.ensure_future(self._display_tail_arrived.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {complete, tail},
+                timeout=DISPLAY_ATTEMPT_TIMEOUT,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done:
+                return None
+            if complete not in done:
+                done, _ = await asyncio.wait({complete}, timeout=DISPLAY_TAIL_WAIT)
+            if complete in done:
+                return complete.result()
+            _LOGGER.debug("Only the end of the display frame arrived")
+            return self._display_tail
+        finally:
+            complete.cancel()
+            tail.cancel()
 
     def _drain_display(self) -> None:
         assert self._display_queue is not None
         while not self._display_queue.empty():
             self._display_queue.get_nowait()
         self._display_tail = None
+        self._display_tail_arrived.clear()
 
     async def _async_display_change(self, before: DisplayContent) -> DisplayContent:
         """Wait for the display to change after a key press."""
         assert self._display_queue is not None
         try:
-            async with asyncio.timeout(DISPLAY_ATTEMPT_TIMEOUT):
+            async with asyncio.timeout(DISPLAY_CHANGE_TIMEOUT):
                 while True:
                     after = await self._display_queue.get()
                     if (
