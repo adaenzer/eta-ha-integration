@@ -230,10 +230,10 @@ something else, the diagnostics download lists every entry with its type.
 ## Known limitations
 
 - Only reading is supported, parameters cannot be changed.
-- The meaning of the status numbers (value types 16, 23 and 45) is unknown.
-  State names such as "Heizt", "Bereit" or "Störung" are known to exist, but
-  not which number belongs to which name, so the raw number is shown. Once the
-  mapping is confirmed on a real heater it can be added as an enum sensor.
+- The status numbers of value types 16 (boiler) and 45 (hot water buffer) are
+  shown as texts such as "Heizt" or "Laden"; the mapping was observed on one
+  heater and some states were never seen. Numbers without a known text are
+  shown as the number itself, e.g. "7". Type 23 stays a plain number.
 - The value types are known from testing only. Unknown types are shown as plain
   sensors with the raw value; the diagnostics download lists them.
 - Over PTVO, a frame longer than one Zigbee message, or containing the byte
