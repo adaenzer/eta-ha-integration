@@ -114,7 +114,11 @@ monitor list read from the heater, once.
 
 Connection settings can be changed later with **Reconfigure**.
 
-## Commands (experimental, branch `feature/ih-commands`)
+## Commands (experimental)
+
+The commands, the display and the acknowledge button are only in the
+releases from v0.3.0 on, built from the branch `feature/ih-commands`. The
+`main` branch stays read-only.
 
 With the option **Allow commands** (off by default), the device gets buttons
 that send the remote control commands ETA's GSM connector sends for SMS
@@ -131,7 +135,17 @@ that send the remote control commands ETA's GSM connector sends for SMS
 The controller confirms the commands with an INFO message on its display
 (and usually as an `IM` message, e.g. "Kessel wurde per SMS AUS geschaltet").
 
-### Display (same branch)
+### Display and acknowledge
+
+> [!WARNING]
+> **Reading the display is not reliable.** Over the PTVO Zigbee link the
+> controller's display frames (about 95 bytes) mostly arrive incomplete or
+> not at all, and this was already the case before any coordinator update.
+> A read may show only the end of the last line, or fail after about 30
+> seconds with no content. **Acknowledge (Ja)** depends on the same read and
+> fails just as often. The commands themselves (boiler on/off, hot water)
+> do not need the display and work independently. Over a direct serial
+> connection this limitation should not apply, but it was not tested.
 
 The button **Read display** switches the controller's display mirroring on
 (service `II`, as ETA's display simulator does), takes the first complete
@@ -140,11 +154,20 @@ then shows the four lines joined with " | ", with the single lines, the 9
 status flags, the light of the "Kessel" key and the red fault LED as
 attributes. The key light follows the key, not the boiler: after switching
 the boiler on remotely it stays off although the boiler works. After
-each command the display is read automatically a few seconds later. Over a
-flaky Zigbee link a display frame sometimes arrives without its beginning;
-mirroring is then requested again (up to four times). If only frame ends
-arrive, the sensor shows the readable end of the last line with "…" and the
-attribute `complete` is false; the flags and LEDs are still reliable.
+each command the display is read automatically a few seconds later. If
+nothing arrives within 15 seconds, mirroring is requested once more. If only
+the end of a frame arrives, the sensor shows the readable end of the last line
+with "…" and the attribute `complete` is false; the flags and LEDs are still
+reliable. Mirroring is always switched off again afterwards, and if the
+controller sends its display without being asked (e.g. a request that arrived
+late), the integration switches mirroring off, so it cannot crowd out the
+value reads.
+
+The button **Acknowledge (Ja)** presses the controller's "Ja" key, the way an
+error or info message is confirmed on the panel. It reads the display first
+and only presses the key if the display shows such a message, so it never
+presses blindly; otherwise it reports what the display shows. Afterwards it
+waits for the display to change and updates the **Display** sensor.
 
 ## How data is updated
 
@@ -261,7 +284,11 @@ something else, the diagnostics download lists every entry with its type.
 
 ## Known limitations
 
-- Only reading is supported, parameters cannot be changed.
+- Parameters cannot be changed. Only the commands listed under
+  [Commands](#commands-experimental) can be sent, and only with the option
+  **Allow commands**.
+- Reading the display, and with it acknowledging, works only sometimes over
+  PTVO, see [Display and acknowledge](#display-and-acknowledge).
 - The status numbers of value types 16 (boiler) and 45 (hot water buffer) are
   shown as texts such as "Heizt" or "Laden"; the mapping was observed on one
   heater and some states were never seen. Numbers without a known text are
